@@ -204,39 +204,43 @@ void initOLED() {
 //  Windows mobile hotspot: 192.168.137.1
 // ─────────────────────────────────────────────
 void connectWiFi() {
-  WiFi.disconnect(true);
-  delay(300);
+  WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.disconnect(false);
+  delay(200);
 
-  // Auto-detect Wokwi simulator AP ("Wokwi-GUEST") when ESP_TEST is not present
-  const char* targetSsid = WIFI_SSID;
-  const char* targetPass = WIFI_PASSWORD;
-  int n = WiFi.scanNetworks();
-  bool hasEspTest = false, hasWokwi = false;
-  for (int i = 0; i < n; i++) {
-    if (WiFi.SSID(i) == WIFI_SSID)     hasEspTest = true;
-    if (WiFi.SSID(i) == "Wokwi-GUEST") hasWokwi   = true;
-  }
-  if (!hasEspTest && hasWokwi) {
-    targetSsid = "Wokwi-GUEST";
-    targetPass = "";
-  }
-  WiFi.scanDelete();
+  Serial.printf("[WIFI] Connecting to \"%s\"\n", WIFI_SSID);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
-  Serial.printf("[WIFI] Connecting to \"%s\"\n", targetSsid);
-  if (strcmp(targetSsid, "Wokwi-GUEST") == 0) {
-    WiFi.begin(targetSsid, targetPass, 6);
-  } else {
-    WiFi.begin(targetSsid, targetPass);
-  }
-
-  // Wait up to 15 seconds
+  // Wait up to 12 seconds for ESP_TEST
   unsigned long t = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t < 15000) {
+  while (WiFi.status() != WL_CONNECTED && millis() - t < 12000) {
     delay(500);
     Serial.print(".");
   }
   Serial.println();
+
+  // If ESP_TEST not connected, check if running inside Wokwi simulator
+  if (WiFi.status() != WL_CONNECTED) {
+    int n = WiFi.scanNetworks();
+    bool hasWokwi = false;
+    for (int i = 0; i < n; i++) {
+      if (WiFi.SSID(i) == "Wokwi-GUEST") { hasWokwi = true; break; }
+    }
+    WiFi.scanDelete();
+
+    if (hasWokwi) {
+      Serial.println("[WIFI] Wokwi detected — connecting to \"Wokwi-GUEST\"");
+      WiFi.begin("Wokwi-GUEST", "", 6);
+      t = millis();
+      while (WiFi.status() != WL_CONNECTED && millis() - t < 10000) {
+        delay(500);
+        Serial.print(".");
+      }
+      Serial.println();
+    }
+  }
 
   if (WiFi.status() == WL_CONNECTED) {
     S.serverOnline = false;   // will confirm on first poll
@@ -249,8 +253,8 @@ void connectWiFi() {
   } else {
     strncpy(S.serverStr, "WIFI FAIL", sizeof(S.serverStr));
     S.serverOnline = false;
-    Serial.printf("[WIFI] Failed to connect to \"%s\"\n", targetSsid);
-    Serial.println("[WIFI] Check: hotspot name/password, hotspot enabled?");
+    Serial.printf("[WIFI] Failed to connect to \"%s\" (status=%d)\n", WIFI_SSID, WiFi.status());
+    Serial.println("[WIFI] Check: hotspot enabled, 2.4GHz band (not 5GHz), SSID/password?");
   }
 }
 
@@ -280,14 +284,9 @@ void pollServer(unsigned long now) {
   } else {
     http.begin(url);
   }
+  http.setReuse(false);
   http.setTimeout(15000);
-  int code = -1;
-
-  for(int i = 0; i < 2; i++) {
-    code = http.GET();
-    if(code == 200) break;
-    delay(2000); // wait and retry
-  }
+  int code = http.GET();
 
   if (code == 200) {
     String body = http.getString();
@@ -325,6 +324,7 @@ void pollServer(unsigned long now) {
       snprintf(S.serverStr, sizeof(S.serverStr), "ERR:%d", code > 0 ? code : -1);
     }
   }
+  S.lastPollMs = millis();
 }
 
 // ─────────────────────────────────────────────

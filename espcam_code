@@ -247,7 +247,9 @@ bool initCamera() {
 // ─────────────────────────────────────────────
 void connectWiFi() {
   Serial.printf("[WIFI] Connecting to \"%s\"", WIFI_SSID);
+  WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
   int tries = 0;
@@ -342,6 +344,7 @@ String postFrame(uint8_t* buf, size_t len, int w, int h) {
     } else {
       http.begin(URL_STREAM_FRAME);
     }
+    http.setReuse(false);
     http.setTimeout(TIMEOUT_MS);
 
     // ── Headers ────────────────────────────────────────────────
