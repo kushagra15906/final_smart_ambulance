@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -594,7 +595,7 @@ class DirectionsService {
     required double destLon,
   }) async {
     final url = Uri.parse(
-      'http://router.project-osrm.org/route/v1/driving/'
+      'https://router.project-osrm.org/route/v1/driving/'
       '$originLon,$originLat;$destLon,$destLat'
       '?overview=full&geometries=geojson',
     );
@@ -635,6 +636,9 @@ class DirectionsService {
 // UPDATED: Fixed autocomplete + added nearby hospitals fetch
 
 class PlacesService {
+  static Map<String, String> get _headers =>
+      kIsWeb ? const {} : const {'User-Agent': 'smart_ambulance_app/1.0'};
+
   // ── Debounced autocomplete ────────────────────────────────────────────────
   // Returns empty list for blank queries; safely handles API errors.
   static Future<List<Map<String, dynamic>>> autocomplete(String query) async {
@@ -650,9 +654,9 @@ class PlacesService {
     );
 
     try {
-      final resp = await http.get(url, headers: {
-        'User-Agent': 'smart_ambulance_app/1.0'
-      }).timeout(const Duration(seconds: 8));
+      final resp = await http
+          .get(url, headers: _headers)
+          .timeout(const Duration(seconds: 8));
 
       if (resp.statusCode != 200) return [];
 
@@ -677,53 +681,108 @@ class PlacesService {
     }
   }
 
-  // ── Nearby hospitals ──────────────────────────────────────────────────────
-  // Uses a bounding box (~5 km radius) around current GPS position.
-  // Returns a list of {name, lat, lon} maps for hospital markers.
+  // ── Nearby hospitals (sorted nearest-first) ─────────────────────────────
   static Future<List<Map<String, dynamic>>> nearbyHospitals({
     required double lat,
     required double lon,
-    double radiusDeg = 0.045, // ~5 km
+    double radiusDeg = 0.12, // ~13 km
   }) async {
-    final minLat = lat - radiusDeg;
-    final maxLat = lat + radiusDeg;
-    final minLon = lon - radiusDeg;
-    final maxLon = lon + radiusDeg;
+    final origin = LatLng(lat, lon);
+    const distCalc = Distance();
+    List<Map<String, dynamic>> items = [];
 
-    final url = Uri.parse(
-      'https://nominatim.openstreetmap.org/search'
-      '?q=hospital'
-      '&format=json'
-      '&limit=15'
-      '&viewbox=$minLon,$maxLat,$maxLon,$minLat' // left,top,right,bottom
-      '&bounded=1',
-    );
-
+    // 1. Try Overpass API (most accurate for nearest hospitals/clinics)
     try {
-      final resp = await http.get(url, headers: {
-        'User-Agent': 'smart_ambulance_app/1.0'
-      }).timeout(const Duration(seconds: 10));
-
-      if (resp.statusCode != 200) return [];
-
-      final data = jsonDecode(resp.body);
-      if (data is! List) return [];
-
-      return data
-          .map<Map<String, dynamic>>((item) {
-            final m = item as Map<String, dynamic>;
-            return {
-              'name': m['display_name'] as String? ?? 'Hospital',
-              'lat': double.tryParse(m['lat'] as String? ?? '') ?? 0.0,
-              'lon': double.tryParse(m['lon'] as String? ?? '') ?? 0.0,
-            };
-          })
-          .where((e) => e['lat'] != 0.0)
-          .toList();
+      final query = '[out:json][timeout:10];'
+          '(node["amenity"~"hospital|clinic"](around:10000,$lat,$lon);'
+          'way["amenity"~"hospital|clinic"](around:10000,$lat,$lon););'
+          'out center 25;';
+      final resp = await http
+          .post(
+            Uri.parse('https://overpass-api.de/api/interpreter'),
+            headers: _headers,
+            body: {'data': query},
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        final elements = (decoded is Map ? decoded['elements'] : null) as List?;
+        if (elements != null) {
+          for (final el in elements) {
+            final m = el as Map<String, dynamic>;
+            final tags = (m['tags'] as Map<String, dynamic>?) ?? {};
+            final name = (tags['name'] as String?)?.trim();
+            final hLat = (m['lat'] as num?)?.toDouble() ??
+                ((m['center'] as Map?)?['lat'] as num?)?.toDouble() ??
+                0.0;
+            final hLon = (m['lon'] as num?)?.toDouble() ??
+                ((m['center'] as Map?)?['lon'] as num?)?.toDouble() ??
+                0.0;
+            if (hLat != 0.0 && hLon != 0.0) {
+              items.add({
+                'name': (name != null && name.isNotEmpty) ? name : 'Hospital',
+                'lat': hLat,
+                'lon': hLon,
+              });
+            }
+          }
+        }
+      }
     } catch (e) {
-      debugPrint('Nominatim nearby hospitals error: $e');
-      return [];
+      debugPrint('Overpass nearby hospitals error: $e');
     }
+
+    // 2. Fallback to Nominatim if Overpass returned nothing
+    if (items.isEmpty) {
+      final minLat = lat - radiusDeg;
+      final maxLat = lat + radiusDeg;
+      final minLon = lon - radiusDeg;
+      final maxLon = lon + radiusDeg;
+      final url = Uri.parse(
+        'https://nominatim.openstreetmap.org/search'
+        '?q=hospital'
+        '&format=json'
+        '&limit=20'
+        '&viewbox=$minLon,$maxLat,$maxLon,$minLat'
+        '&bounded=1',
+      );
+      try {
+        final resp = await http
+            .get(url, headers: _headers)
+            .timeout(const Duration(seconds: 10));
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body);
+          if (data is List) {
+            items = data
+                .map<Map<String, dynamic>>((item) {
+                  final m = item as Map<String, dynamic>;
+                  return {
+                    'name': m['display_name'] as String? ?? 'Hospital',
+                    'lat': double.tryParse(m['lat'] as String? ?? '') ?? 0.0,
+                    'lon': double.tryParse(m['lon'] as String? ?? '') ?? 0.0,
+                  };
+                })
+                .where((e) => e['lat'] != 0.0 && e['lon'] != 0.0)
+                .toList();
+          }
+        }
+      } catch (e) {
+        debugPrint('Nominatim nearby hospitals error: $e');
+      }
+    }
+
+    // Attach exact distance in meters and sort nearest-first
+    for (final h in items) {
+      final d = distCalc.as(
+        LengthUnit.Meter,
+        origin,
+        LatLng(h['lat'] as double, h['lon'] as double),
+      );
+      h['distance_m'] = d;
+    }
+    items.sort((a, b) =>
+        (a['distance_m'] as double).compareTo(b['distance_m'] as double));
+    return items;
   }
 }
 
@@ -807,9 +866,27 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
     _loadPrefs();
     _initLocation();
+    _fetchNearbyHospitals(_defaultPos.latitude, _defaultPos.longitude);
 
     _trafficTimer =
         Timer.periodic(const Duration(seconds: 5), (_) => _fetchTrafficData());
+  }
+
+  LatLng get _effectivePos => _currentLocation != null
+      ? LatLng(_currentLocation!.latitude!, _currentLocation!.longitude!)
+      : _defaultPos;
+
+  String _formatDist(double meters) {
+    if (meters < 1000) return '${meters.round()} m';
+    return '${(meters / 1000).toStringAsFixed(1)} km';
+  }
+
+  Future<void> _routeToHospital(Map<String, dynamic> h) async {
+    await _selectPlace({
+      'name': h['name'] as String,
+      'lat': h['lat'] as double,
+      'lon': h['lon'] as double,
+    });
   }
 
   Future<void> _loadPrefs() async {
@@ -824,25 +901,36 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Future<void> _initLocation() async {
-    final svc = await _location.serviceEnabled();
-    if (!svc) {
-      final req = await _location.requestService();
-      if (!req) {
-        if (mounted) setState(() => _errorMsg = 'Location service disabled');
-        return;
+    try {
+      final svc = await _location.serviceEnabled();
+      if (!svc) {
+        final req = await _location.requestService();
+        if (!req) {
+          if (mounted) setState(() => _errorMsg = 'Location service disabled');
+          return;
+        }
       }
-    }
-    PermissionStatus perm = await _location.hasPermission();
-    if (perm == PermissionStatus.denied) {
-      perm = await _location.requestPermission();
-      if (perm != PermissionStatus.granted) {
-        if (mounted) setState(() => _errorMsg = 'Location permission denied');
-        return;
+      PermissionStatus perm = await _location.hasPermission();
+      if (perm == PermissionStatus.denied) {
+        perm = await _location.requestPermission();
+        if (perm != PermissionStatus.granted) {
+          if (mounted) {
+            setState(() => _errorMsg = 'Location permission denied');
+          }
+          return;
+        }
       }
+      await _location.changeSettings(
+          accuracy: LocationAccuracy.high, interval: 2000, distanceFilter: 5);
+      try {
+        final initial =
+            await _location.getLocation().timeout(const Duration(seconds: 5));
+        _onLocationUpdate(initial);
+      } catch (_) {}
+      _locationSub = _location.onLocationChanged.listen(_onLocationUpdate);
+    } catch (e) {
+      debugPrint('Location unavailable on this platform: $e');
     }
-    _location.changeSettings(
-        accuracy: LocationAccuracy.high, interval: 2000, distanceFilter: 5);
-    _locationSub = _location.onLocationChanged.listen(_onLocationUpdate);
   }
 
   // UPDATED: fetch nearby hospitals once, then stop. No excessive API calls.
@@ -931,15 +1019,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   // ── Route ────────────────────────────────────────────────────────────────────
 
   Future<void> _fetchRoute() async {
-    if (_currentLocation == null) {
-      setState(() => _errorMsg = 'Waiting for GPS... Please wait a moment.');
-      return;
-    }
+    final origin = _effectivePos;
     setState(() => _isLoading = true);
 
     final result = await DirectionsService.getRoute(
-      originLat: _currentLocation!.latitude!,
-      originLon: _currentLocation!.longitude!,
+      originLat: origin.latitude,
+      originLon: origin.longitude,
       destLat: _destLat,
       destLon: _destLon,
     );
@@ -1002,10 +1087,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       setState(() => _errorMsg = 'Please search a destination first');
       return;
     }
-    if (_currentLocation == null) {
-      setState(() => _errorMsg = 'GPS not ready. Please wait...');
-      return;
-    }
+    final origin = _effectivePos;
     setState(() {
       _isLoading = true;
       _errorMsg = '';
@@ -1017,8 +1099,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({
               'ambulance_id': kAmbulanceId,
-              'origin_lat': _currentLocation!.latitude,
-              'origin_lon': _currentLocation!.longitude,
+              'origin_lat': origin.latitude,
+              'origin_lon': origin.longitude,
               'dest_lat': _destLat,
               'dest_lon': _destLon,
               'dest_name': _endAddress,
@@ -1226,13 +1308,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         },
       ),
       children: [
-        // Dark tile layer
+        // OpenStreetMap tile layer (reliable across Android, Web, and Windows)
         TileLayer(
-          urlTemplate:
-              'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-          subdomains: const ['a', 'b', 'c', 'd'],
+          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
           userAgentPackageName: 'com.example.smart_ambulance',
-          retinaMode: true,
         ),
 
         // Route polyline
@@ -1251,48 +1330,80 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 isDotted: _isActive),
           ]),
 
-        // ── UPDATED: Nearby hospital markers (green) ─────────────────────
+        // ── UPDATED: Nearby hospital markers (nearest highlighted) ───────
         if (_showHospitals && _nearbyHospitals.isNotEmpty)
           MarkerLayer(
-            markers: _nearbyHospitals.map((h) {
+            markers: _nearbyHospitals.asMap().entries.map((entry) {
+              final isNearest = entry.key == 0;
+              final h = entry.value;
               final hLat = h['lat'] as double;
               final hLon = h['lon'] as double;
               final hName = h['name'] as String;
+              final distText = _formatDist((h['distance_m'] as double?) ?? 0);
               return Marker(
                 point: LatLng(hLat, hLon),
-                width: 40,
-                height: 52,
+                width: isNearest ? 130 : 40,
+                height: isNearest ? 68 : 52,
                 child: GestureDetector(
                   onTap: () {
-                    // Show hospital name in a snackbar on tap
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text(hName,
+                      content: Text('$hName ($distText)',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 12)),
                       backgroundColor: AC.surface,
-                      duration: const Duration(seconds: 3),
+                      duration: const Duration(seconds: 4),
                       behavior: SnackBarBehavior.floating,
+                      action: SnackBarAction(
+                        label: 'ROUTE',
+                        textColor: AC.green,
+                        onPressed: () => _routeToHospital(h),
+                      ),
                     ));
                   },
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (isNearest)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 3),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AC.surface,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: AC.green, width: 1),
+                          ),
+                          child: Text(
+                            'NEAREST · $distText',
+                            style: const TextStyle(
+                                color: AC.green,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                       Container(
-                        width: 32,
-                        height: 32,
+                        width: isNearest ? 36 : 32,
+                        height: isNearest ? 36 : 32,
                         decoration: BoxDecoration(
-                          color: AC.green.withValues(alpha: 0.15),
+                          color: isNearest
+                              ? AC.green
+                              : AC.green.withValues(alpha: 0.15),
                           shape: BoxShape.circle,
-                          border: Border.all(color: AC.green, width: 1.8),
+                          border: Border.all(
+                              color: AC.green, width: isNearest ? 2.2 : 1.8),
                           boxShadow: [
                             BoxShadow(
-                                color: AC.green.withValues(alpha: 0.35),
-                                blurRadius: 10)
+                                color: AC.green.withValues(
+                                    alpha: isNearest ? 0.65 : 0.35),
+                                blurRadius: isNearest ? 14 : 10)
                           ],
                         ),
-                        child: const Icon(Icons.local_hospital_rounded,
-                            color: AC.green, size: 16),
+                        child: Icon(Icons.local_hospital_rounded,
+                            color: isNearest ? Colors.black : AC.green,
+                            size: isNearest ? 18 : 16),
                       ),
                       Container(
                           width: 2,
@@ -1664,6 +1775,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             if (_routePoints.isNotEmpty) ...[
               _buildRouteInfoCard(),
               const SizedBox(height: 10)
+            ] else if (_nearbyHospitals.isNotEmpty) ...[
+              _buildNearestHospitalCard(_nearbyHospitals.first),
+              const SizedBox(height: 10)
             ],
             _buildStatCards(),
             const SizedBox(height: 10),
@@ -1673,6 +1787,66 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             const SizedBox(height: 8),
             _buildQuickActions(),
           ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _buildNearestHospitalCard(Map<String, dynamic> h) {
+    final name = h['name'] as String? ?? 'Hospital';
+    final dist = _formatDist((h['distance_m'] as double?) ?? 0);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AC.green.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AC.green.withValues(alpha: 0.35)),
+      ),
+      child: Row(children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: AC.green.withValues(alpha: 0.15),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(Icons.local_hospital_rounded,
+              color: AC.green, size: 18),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('NEAREST HOSPITAL · $dist',
+                  style: const TextStyle(
+                      color: AC.green,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1)),
+              const SizedBox(height: 2),
+              Text(name,
+                  style: const TextStyle(
+                      color: AC.textPrim,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        TextButton(
+          onPressed: () => _routeToHospital(h),
+          style: TextButton.styleFrom(
+            backgroundColor: AC.green.withValues(alpha: 0.18),
+            foregroundColor: AC.green,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: const Text('ROUTE',
+              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800)),
         ),
       ]),
     );
@@ -1829,7 +2003,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           child: AnimatedSwitcher(
             duration: const Duration(milliseconds: 400),
             child: Text(
-              _currentLocation == null ? 'Getting GPS location...' : _statusMsg,
+              (_currentLocation == null && !_isActive)
+                  ? 'Using default location (waiting for GPS)...'
+                  : _statusMsg,
               key: ValueKey(_statusMsg),
               style: TextStyle(
                 color: _isActive ? AC.textPrim : AC.textSec,
@@ -1883,7 +2059,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildMainButton() {
-    final canStart = _routePoints.isNotEmpty && _currentLocation != null;
+    final canStart = _routePoints.isNotEmpty;
     return ScaleTransition(
       scale: _btnScale,
       child: AnimatedBuilder(
