@@ -309,15 +309,7 @@ class MultiCameraManager:
     def __init__(self, signal_configs: list, history_manager=None):
         self._channels : dict[str, CameraChannel] = {}
         self._history  = history_manager
-
-        # ── Load YOLO models once at startup ──────────────────────────────────
-        log.info("[CAM] Loading YOLO models...")
-        loaded = _yolo_detector.load_models()
-        if loaded:
-            log.info("[CAM] YOLO models ready ✓")
-        else:
-            log.warning("[CAM] YOLO models failed to load — "
-                        "detection will return empty results")
+        self.models_ready = False
 
         # ── Create channel per signal ─────────────────────────────────────────
         for cfg in signal_configs:
@@ -325,8 +317,21 @@ class MultiCameraManager:
             if sig_id:
                 self._channels[sig_id] = CameraChannel(signal_id=sig_id)
 
+        # ── Load YOLO models in background so first HTTP request never times out
+        threading.Thread(target=self._load_models_bg, daemon=True, name="yolo-loader").start()
+
         log.info("[CAM] MultiCameraManager ready — channels: %s",
                  list(self._channels.keys()))
+
+    def _load_models_bg(self):
+        log.info("[CAM] Loading YOLO models in background...")
+        loaded = _yolo_detector.load_models()
+        self.models_ready = bool(loaded)
+        if loaded:
+            log.info("[CAM] YOLO models ready ✓")
+        else:
+            log.warning("[CAM] YOLO models failed to load — "
+                        "detection will return empty results")
 
     def start_all(self):
         """No-op — threads already started in CameraChannel.__init__.

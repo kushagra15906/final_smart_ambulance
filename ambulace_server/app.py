@@ -609,12 +609,12 @@ def stream_status():
     with _stream_lock:
         has_frame  = _latest_jpeg is not None
         frame_size = len(_latest_jpeg) if _latest_jpeg else 0
-    cam = get_camera_manager()
+    cam = _camera_manager
     return jsonify({
         "streaming"      : has_frame,
         "frames_received": _stream_frame_no,
         "frame_kb"       : round(frame_size / 1024, 1),
-        "yolo_available" : cam is not None,
+        "yolo_available" : cam is not None and getattr(cam, "models_ready", False),
         "cam_stats"      : cam.get_stats() if cam else {},
         "timestamp"      : _ts(),
     })
@@ -644,8 +644,8 @@ def get_signal_state():
         log.info("[SIGNAL] %s → GREEN (ambulance active)", sig_id or "global")
         return "GREEN", 200, {"Content-Type": "text/plain"}
 
-    # 2. Camera/YOLO detection (highest priority when ambulance not active)
-    cam = get_camera_manager()
+    # 2. Camera/YOLO detection (only check if camera manager is already active)
+    cam = _camera_manager
     detected, cam_sig = False, None
     if cam is not None:
         try:
@@ -899,12 +899,12 @@ def get_status():
     with _lock:
         state = {k: v for k, v in ambulance.items() if k != "passed_signals"}
         state["passed_signals"] = list(ambulance.get("passed_signals", set()))
-    cam = get_camera_manager()
+    cam = _camera_manager
     return jsonify({
         "system"              : "Smart Ambulance v7.1 — GPS + ESP32-CAM + YOLO (Fixed)",
         "ambulance"           : state,
         "yolo_state"          : yolo_state,
-        "camera_pipeline"     : cam.get_stats() if cam else "unavailable",
+        "camera_pipeline"     : cam.get_stats() if cam else "idle (waiting for camera)",
         "stream_frames"       : _stream_frame_no,
         "active_greens"       : sum(1 for s in SIGNALS.values() if s["is_green"]),
         "stopped_signals"     : sum(1 for s in SIGNALS.values() if s["is_stopped"]),
