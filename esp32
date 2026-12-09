@@ -209,62 +209,66 @@ void connectWiFi() {
   WiFi.disconnect();
   delay(200);
 
-  const char* targetSsid = WIFI_SSID;
-  const char* targetPass = WIFI_PASSWORD;
-  bool isWokwi = false;
-
-  int n = WiFi.scanNetworks();
-  bool hasEspTest = false, hasWokwi = false;
-  Serial.printf("[WIFI] Scan found %d networks:\n", n);
-  for (int i = 0; i < n; i++) {
-    Serial.printf("  - %s (%d dBm, ch %d)\n",
-                  WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i));
-    if (WiFi.SSID(i) == WIFI_SSID)     hasEspTest = true;
-    if (WiFi.SSID(i) == "Wokwi-GUEST") hasWokwi   = true;
-  }
-  WiFi.scanDelete();
-
-  if (!hasEspTest && hasWokwi) {
-    targetSsid = "Wokwi-GUEST";
-    targetPass = "";
-    isWokwi    = true;
-  }
-
-  Serial.printf("[WIFI] Connecting to \"%s\"\n", targetSsid);
-  if (isWokwi) {
-    WiFi.begin(targetSsid, targetPass, 6);
-  } else {
-    WiFi.begin(targetSsid, targetPass);
-  }
+  // 1. Always try ESP_TEST hotspot/WiFi first (works on hardware & if hotspot is available)
+  Serial.printf("[WIFI] Trying \"%s\"...\n", WIFI_SSID);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   WiFi.setSleep(false);
 
-  // Wait up to 15 seconds
   unsigned long t = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t < 15000) {
+  while (WiFi.status() != WL_CONNECTED && millis() - t < 10000) {
     delay(500);
     Serial.print(".");
   }
   Serial.println();
 
+  wl_status_t espErr = WiFi.status();
+
+  // 2. If ESP_TEST failed, scan & fall back to Wokwi-GUEST (simulator)
+  if (espErr != WL_CONNECTED) {
+    WiFi.disconnect();
+    delay(150);
+
+    int n = WiFi.scanNetworks();
+    bool hasWokwi = false;
+    Serial.printf("[WIFI] \"%s\" failed (status=%d). Scan found %d networks:\n",
+                  WIFI_SSID, espErr, n);
+    for (int i = 0; i < n; i++) {
+      Serial.printf("  - %s (%d dBm, ch %d)\n",
+                    WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i));
+      if (WiFi.SSID(i) == "Wokwi-GUEST") hasWokwi = true;
+    }
+    WiFi.scanDelete();
+
+    if (hasWokwi) {
+      Serial.println("[WIFI] Falling back to \"Wokwi-GUEST\"...");
+      WiFi.begin("Wokwi-GUEST", "", 6);
+      t = millis();
+      while (WiFi.status() != WL_CONNECTED && millis() - t < 8000) {
+        delay(500);
+        Serial.print(".");
+      }
+      Serial.println();
+    }
+  }
+
   if (WiFi.status() == WL_CONNECTED) {
     S.serverOnline = false;   // will confirm on first poll
     strncpy(S.serverStr, "WIFI OK", sizeof(S.serverStr));
     S.failCount    = 0;
-    Serial.printf("[WIFI] Connected — IP: %s | Signal: %d dBm\n",
-                  WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    Serial.printf("[WIFI] Connected (%s) — IP: %s | Signal: %d dBm\n",
+                  WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
     Serial.printf("[WIFI] Server: %s/signal?id=%s\n",
                   SERVER_URL, SIGNAL_ID);
   } else {
-    wl_status_t st = WiFi.status();
-    if (st == WL_NO_SSID_AVAIL) {
+    if (espErr == WL_NO_SSID_AVAIL) {
       strncpy(S.serverStr, "NO 2.4G SSID", sizeof(S.serverStr));
-    } else if (st == WL_CONNECT_FAILED) {
+    } else if (espErr == WL_CONNECT_FAILED) {
       strncpy(S.serverStr, "AUTH/PASS ERR", sizeof(S.serverStr));
     } else {
       strncpy(S.serverStr, "WIFI FAIL", sizeof(S.serverStr));
     }
     S.serverOnline = false;
-    Serial.printf("[WIFI] Failed to connect to \"%s\" (status=%d)\n", targetSsid, st);
+    Serial.printf("[WIFI] Failed to connect to \"%s\" (status=%d)\n", WIFI_SSID, espErr);
     Serial.println("[WIFI] Check: hotspot enabled, 2.4GHz band (not 5GHz), WPA2, password=12345678?");
   }
 }
