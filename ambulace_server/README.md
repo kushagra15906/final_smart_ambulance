@@ -1,3 +1,13 @@
+---
+title: Smart Ambulance Backend
+emoji: 🚑
+colorFrom: red
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # 🚑 Smart Ambulance Traffic System — Flask Server
 
 Python Flask backend with Dijkstra routing, dynamic traffic simulation, and ESP32 signal control.
