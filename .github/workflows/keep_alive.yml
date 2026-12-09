@@ -11,4 +11,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Render health endpoint
-        run: curl -fsS --max-time 30 https://smart-ambulance-backend-u1ic.onrender.com/health
+        run: curl -fsS --max-time 30 https://final-smart-ambulance.onrender.com/health

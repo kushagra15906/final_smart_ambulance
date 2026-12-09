@@ -71,7 +71,7 @@ const char* WIFI_PASSWORD = "12345678";
 
 // Flask backend base URL (online server — no laptop IP needed)
 // Use your deployed https:// server URL (e.g. Render)
-const char* BACKEND_HOST = "https://smart-ambulance-backend-u1ic.onrender.com";
+const char* BACKEND_HOST = "https://final-smart-ambulance.onrender.com";
 
 // Which intersection this camera covers
 // Must match a key in SIGNALS dict in your backend: S1–S6
@@ -467,7 +467,7 @@ void handleResponse(const String& json) {
  * ============================================================
  *
  *  1. Change BACKEND_HOST to your Render URL:
- *       const char* BACKEND_HOST = "https://smart-ambulance-backend-u1ic.onrender.com";
+ *       const char* BACKEND_HOST = "https://final-smart-ambulance.onrender.com";
  *
  *  2. In postFrame(), uncomment the WiFiClientSecure lines:
  *       WiFiClientSecure client;

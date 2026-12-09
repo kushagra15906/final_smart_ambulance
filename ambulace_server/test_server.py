@@ -9,7 +9,7 @@ import sys
 import time
 import requests
 
-BASE = os.environ.get("SERVER_URL", "https://smart-ambulance-backend-u1ic.onrender.com")
+BASE = os.environ.get("SERVER_URL", "https://final-smart-ambulance.onrender.com")
 PASS = "\033[92m✓\033[0m"
 FAIL = "\033[91m✗\033[0m"
 SEP  = "-" * 55

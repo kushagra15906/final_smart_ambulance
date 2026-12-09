@@ -21,7 +21,7 @@ from pathlib import Path
 
 _DEFAULT_MODEL = Path(__file__).resolve().parent.parent / "ambulace_server" / "ambulance.pt"
 MODEL_PATH    = str(_DEFAULT_MODEL)
-FLASK_URL     = os.environ.get("SERVER_URL", "https://smart-ambulance-backend-u1ic.onrender.com")
+FLASK_URL     = os.environ.get("SERVER_URL", "https://final-smart-ambulance.onrender.com")
 CONF_THRESH   = 0.45
 IOU_THRESH    = 0.45
 IMG_SIZE      = 640

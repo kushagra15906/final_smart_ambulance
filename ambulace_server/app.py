@@ -338,7 +338,7 @@ KEEP_ALIVE_URL = (
     os.environ.get("KEEP_ALIVE_URL")
     or os.environ.get("RENDER_EXTERNAL_URL")
     or _hf_url
-    or "https://smart-ambulance-backend-u1ic.onrender.com"
+    or "https://final-smart-ambulance.onrender.com"
 ).rstrip("/")
 KEEP_ALIVE_INTERVAL = int(os.environ.get("KEEP_ALIVE_INTERVAL_SEC", "600"))
 KEEP_ALIVE_ENABLED = os.environ.get(

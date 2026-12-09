@@ -32,7 +32,7 @@ const char* WIFI_SSID     = "ESP_TEST";
 const char* WIFI_PASSWORD = "12345678";
 
 // Online server URL (upload ambulace_server to Render/cloud — no laptop IP needed)
-const char* SERVER_URL    = "https://smart-ambulance-backend-u1ic.onrender.com";
+const char* SERVER_URL    = "https://final-smart-ambulance.onrender.com";
 
 // Which signal this ESP32 controls
 // Must match a key in SIGNALS dict in app.py
