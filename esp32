@@ -204,12 +204,31 @@ void initOLED() {
 //  Windows mobile hotspot: 192.168.137.1
 // ─────────────────────────────────────────────
 void connectWiFi() {
-  Serial.printf("[WIFI] Connecting to hotspot \"%s\"\n", WIFI_SSID);
-
   WiFi.disconnect(true);
   delay(300);
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  // Auto-detect Wokwi simulator AP ("Wokwi-GUEST") when ESP_TEST is not present
+  const char* targetSsid = WIFI_SSID;
+  const char* targetPass = WIFI_PASSWORD;
+  int n = WiFi.scanNetworks();
+  bool hasEspTest = false, hasWokwi = false;
+  for (int i = 0; i < n; i++) {
+    if (WiFi.SSID(i) == WIFI_SSID)     hasEspTest = true;
+    if (WiFi.SSID(i) == "Wokwi-GUEST") hasWokwi   = true;
+  }
+  if (!hasEspTest && hasWokwi) {
+    targetSsid = "Wokwi-GUEST";
+    targetPass = "";
+  }
+  WiFi.scanDelete();
+
+  Serial.printf("[WIFI] Connecting to \"%s\"\n", targetSsid);
+  if (strcmp(targetSsid, "Wokwi-GUEST") == 0) {
+    WiFi.begin(targetSsid, targetPass, 6);
+  } else {
+    WiFi.begin(targetSsid, targetPass);
+  }
 
   // Wait up to 15 seconds
   unsigned long t = millis();
@@ -230,7 +249,7 @@ void connectWiFi() {
   } else {
     strncpy(S.serverStr, "WIFI FAIL", sizeof(S.serverStr));
     S.serverOnline = false;
-    Serial.printf("[WIFI] Failed to connect to \"%s\"\n", WIFI_SSID);
+    Serial.printf("[WIFI] Failed to connect to \"%s\"\n", targetSsid);
     Serial.println("[WIFI] Check: hotspot name/password, hotspot enabled?");
   }
 }
