@@ -132,11 +132,12 @@
   <div class="grid" id="signals-grid">Loading...</div>
 
   <div class="footer">
-    Auto-refreshes every 3 seconds &nbsp;|&nbsp; Flask: http://127.0.0.1:5000
+    Auto-refreshes every 3 seconds &nbsp;|&nbsp; Server: <span id="server-url"></span>
   </div>
 
 <script>
-  const BASE = "http://127.0.0.1:5000";
+  const BASE = window.location.protocol === "file:" ? "http://127.0.0.1:5000" : window.location.origin;
+  document.getElementById("server-url").textContent = BASE;
 
   // Load status
   async function loadStatus() {

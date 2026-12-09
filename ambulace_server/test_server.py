@@ -4,11 +4,12 @@ Run AFTER starting app.py:  python test_server.py
 """
 
 import json
+import os
 import sys
 import time
 import requests
 
-BASE = "http://localhost:5000"
+BASE = os.environ.get("SERVER_URL", "https://smart-ambulance-backend-u1ic.onrender.com")
 PASS = "\033[92m✓\033[0m"
 FAIL = "\033[91m✗\033[0m"
 SEP  = "-" * 55

@@ -14,6 +14,7 @@ FIXES v7.1:
 =============================================================
 """
 
+import ipaddress
 import logging
 import math
 import os
@@ -23,7 +24,7 @@ from datetime import datetime
 
 import numpy as np
 import requests
-from flask import Flask, jsonify, request, Response
+from flask import Flask, jsonify, request, Response, send_from_directory
 from flask_cors import CORS
 
 import database as db
@@ -201,11 +202,29 @@ def _detect_ambulance_in_frame(frame_bytes: bytes, width: int, height: int) -> d
         log.error("[CAM] Detection error: %s", e)
         return {"detected": False, "confidence": 0.0, "method": "error"}
 
+# Online servers cannot reach private LAN/hotspot ESP32 IPs; ESP32s poll GET /signal instead.
+ESP32_DIRECT_PUSH = os.environ.get("ESP32_DIRECT_PUSH", "0") == "1"
+
+def _is_private_ip(host: str) -> bool:
+    if not host:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
+
 # ── ESP32 Signal Control ──────────────────────────────────────────────────────
 def _send_esp32(sig_id: str, cmd: str) -> dict:
     if sig_id not in SIGNALS:
         return {"signal": sig_id, "success": False}
-    esp_ip = SIGNALS[sig_id]["esp32_ip"]
+    esp_ip = SIGNALS[sig_id].get("esp32_ip", "")
+    if not ESP32_DIRECT_PUSH and (sig_id in ESP32_POLLING_SIGNALS or _is_private_ip(esp_ip)):
+        with _lock:
+            SIGNALS[sig_id]["is_green"]      = (cmd == "GREEN")
+            SIGNALS[sig_id]["is_stopped"]    = (cmd == "STOP")
+            SIGNALS[sig_id]["current_phase"] = "RED" if cmd == "RESET" else cmd
+        log.info("[ESP32-POLL] %s → %s (queued for GET /signal)", sig_id, cmd)
+        return {"signal": sig_id, "cmd": cmd, "success": True, "mode": "polling"}
     url    = f"http://{esp_ip}/?cmd={cmd}"
     try:
         resp = requests.get(url, timeout=ESP32_TIMEOUT)
@@ -312,6 +331,33 @@ def _simulate():
                         sig["vehicle_count"] + random.randint(-8, 8)))
 
 threading.Thread(target=_simulate, daemon=True).start()
+
+# ── Render Keep-Alive (prevents 15-min free-tier spin-down) ──────────────────
+KEEP_ALIVE_URL = (
+    os.environ.get("KEEP_ALIVE_URL")
+    or os.environ.get("RENDER_EXTERNAL_URL")
+    or "https://smart-ambulance-backend-u1ic.onrender.com"
+).rstrip("/")
+KEEP_ALIVE_INTERVAL = int(os.environ.get("KEEP_ALIVE_INTERVAL_SEC", "600"))
+KEEP_ALIVE_ENABLED = os.environ.get(
+    "KEEP_ALIVE_ENABLED",
+    "1" if (os.environ.get("RENDER") or os.environ.get("RENDER_EXTERNAL_URL")) else "0",
+) == "1"
+
+def _keep_alive():
+    time.sleep(30)  # allow server to finish binding on startup
+    ping_url = f"{KEEP_ALIVE_URL}/health"
+    log.info("[KEEP-ALIVE] Active → pinging %s every %ds", ping_url, KEEP_ALIVE_INTERVAL)
+    while True:
+        try:
+            resp = requests.get(ping_url, timeout=15)
+            log.info("[KEEP-ALIVE] %s → %d", ping_url, resp.status_code)
+        except Exception as exc:
+            log.warning("[KEEP-ALIVE] Ping failed: %s", exc)
+        time.sleep(KEEP_ALIVE_INTERVAL)
+
+if KEEP_ALIVE_ENABLED:
+    threading.Thread(target=_keep_alive, daemon=True).start()
 
 # ── Traffic snapshot ──────────────────────────────────────────────────────────
 def _traffic_snapshot() -> dict:
@@ -529,9 +575,14 @@ def detect_from_cam():
 @app.route("/db")
 def view_db():
     return {
-        "ambulances": get_all_ambulances(),
-        "stats": get_stats()
+        "ambulances": db.get_all_ambulances(),
+        "stats": db.get_stats()
     }
+
+
+@app.route("/dashboard")
+def dashboard():
+    return send_from_directory(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
 # ── GET /stream — MJPEG stream ────────────────────────────────────────────────
 @app.route("/stream")
 def mjpeg_stream():
@@ -892,6 +943,11 @@ def get_ambulance(amb_id):
     }), 200
 
 
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({"status": "ok", "timestamp": _ts()}), 200
+
+
 # ── GET / ─────────────────────────────────────────────────────────────────────
 @app.route("/", methods=["GET"])
 def index():
@@ -905,6 +961,8 @@ def index():
         "stream" : "/stream",
         "esp32_polling_signals": list(ESP32_POLLING_SIGNALS),
         "endpoints": {
+            "GET  /health"         : "Lightweight keep-alive health check",
+            "GET  /dashboard"      : "Live web dashboard",
             "POST /stream-frame"   : "ESP32-CAM raw frame → YOLO + stream + signal control",
             "POST /detect"         : "ESP32-CAM raw frame → brightness detection (legacy)",
             "GET  /stream"         : "MJPEG live camera stream for browser",

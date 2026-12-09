@@ -69,12 +69,9 @@
 const char* WIFI_SSID     = "ESP_TEST";
 const char* WIFI_PASSWORD = "12345678";
 
-// Flask backend base URL
-// LOCAL  (Flask running on your laptop): use http://
-// RENDER (deployed):                     use https://
-const char* BACKEND_HOST = "http://10.240.76.195:5000";
-//                                               ↑
-//                                    colon — NOT a dot
+// Flask backend base URL (online server — no laptop IP needed)
+// Use your deployed https:// server URL (e.g. Render)
+const char* BACKEND_HOST = "https://smart-ambulance-backend-u1ic.onrender.com";
 
 // Which intersection this camera covers
 // Must match a key in SIGNALS dict in your backend: S1–S6
@@ -121,7 +118,7 @@ String        lastSignal    = "---";
 String        lastAction    = "---";
 
 // Build full endpoint URLs once at startup
-char URL_STREAM_FRAME[128];   // POST /stream-frame
+char URL_STREAM_FRAME[192];   // POST /stream-frame
 
 // ═══════════════════════════════════════════════════
 //  SETUP
@@ -331,17 +328,20 @@ void captureAndSend() {
 // ─────────────────────────────────────────────
 String postFrame(uint8_t* buf, size_t len, int w, int h) {
   const int MAX_RETRIES = 2;
-  const int TIMEOUT_MS  = 6000;
+  const int TIMEOUT_MS  = 12000;
 
   for (int attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     Serial.printf("[HTTP] Attempt %d/%d — %u bytes → %s\n",
                   attempt, MAX_RETRIES, len, URL_STREAM_FRAME);
 
-    
-
-
     HTTPClient http;
-    http.begin(URL_STREAM_FRAME);
+    WiFiClientSecure client;
+    if (strncmp(URL_STREAM_FRAME, "https://", 8) == 0) {
+      client.setInsecure();
+      http.begin(client, URL_STREAM_FRAME);
+    } else {
+      http.begin(URL_STREAM_FRAME);
+    }
     http.setTimeout(TIMEOUT_MS);
 
     // ── Headers ────────────────────────────────────────────────

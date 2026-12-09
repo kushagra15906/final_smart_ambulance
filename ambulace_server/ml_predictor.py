@@ -24,7 +24,7 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-MODEL_PATH    = "traffic_model.pkl"
+MODEL_PATH    = os.path.join(os.path.dirname(os.path.abspath(__file__)), "traffic_model.pkl")
 HISTORY_SIZE  = 100    # rolling window of vehicle count observations
 MIN_TRAIN     = 20     # minimum observations needed before ML model is useful
 RETRAIN_EVERY = 500    # retrain after this many new observations

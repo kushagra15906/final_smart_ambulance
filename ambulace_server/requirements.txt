@@ -1,24 +1,19 @@
-# Smart Ambulance v5 — Python Dependencies
+# Smart Ambulance — Python Dependencies (Cloud / Render compatible)
 # Run: pip install -r requirements.txt
 
-# ── Web Framework ─────────────────────────────────────────────────────────────
+# Web Framework & WSGI Servers
 flask==3.0.3
 flask-cors==4.0.1
+gunicorn
+waitress
 
-# ── HTTP Client (ESP32 communication) ────────────────────────────────────────
+# HTTP Client
 requests==2.32.3
 
-# ── AI / Computer Vision ─────────────────────────────────────────────────────
-ultralytics          # YOLOv8 (auto-installs torch, torchvision)
-opencv-python        # OpenCV for camera capture
+# AI / Computer Vision (headless OpenCV for Linux cloud servers)
+ultralytics
+opencv-python-headless
 
-# ── Machine Learning ─────────────────────────────────────────────────────────
-scikit-learn==1.7.2       # Random Forest, Linear Regression, pipelines
-numpy                # Array operations
-
-# ── Optional (for faster inference) ──────────────────────────────────────────
-# torch               # already installed by ultralytics
-# Pillow              # already installed by ultralytics
-Flask
-gunicorn
-requests
+# Machine Learning
+scikit-learn==1.7.2
+numpy

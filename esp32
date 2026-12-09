@@ -4,11 +4,11 @@
  *  ESP32 + SSD1306 OLED + HC-SR04 + 2× Traffic Signals + Buzzer
  *
  *  UPDATED v7:
- *  - Works with PHONE HOTSPOT (no router needed)
- *  - Polls GET /signal?id=S1 instead of /signal
+ *  - Works with ANY WiFi / PHONE HOTSPOT named "ESP_TEST" (no router needed)
+ *  - Polls GET /signal?id=S1 from the online HTTPS server (no laptop IP needed)
  *  - Shows "SERVER OK" / "SERVER ERR" on OLED instead of OFFLINE
  *  - Auto-reconnects WiFi every 30 seconds if dropped
- *  - HTTPS disabled (using HTTP to hotspot IP - faster + simpler)
+ *  - Uses WiFiClientSecure for HTTPS online server (also supports http://)
  *
  *  BUTTON (press-based):
  *  - 1 press  → Flip signal color (MANUAL mode only)
@@ -27,15 +27,12 @@
 //  ★ EDIT THESE — Your phone hotspot details
 // ─────────────────────────────────────────────
 
-// Your PHONE hotspot name and password
-const char* WIFI_SSID     = "ESP_TEST";     // ← phone hotspot name
-const char* WIFI_PASSWORD = "12345678";  // ← phone hotspot password
+// WiFi / Hotspot name and password (works on any hotspot or WiFi with these credentials)
+const char* WIFI_SSID     = "ESP_TEST";
+const char* WIFI_PASSWORD = "12345678";
 
-// Your PC's IP when connected to phone hotspot
-// Run: ipconfig | findstr "192.168.43" OR "192.168.137" on PC
-// Usually 192.168.43.X (Android hotspot) or 192.168.137.X (Windows hotspot)
-const char* SERVER_HOST = "10.240.76.195";  // your laptop IP
-const int SERVER_PORT = 5000; 
+// Online server URL (upload ambulace_server to Render/cloud — no laptop IP needed)
+const char* SERVER_URL    = "https://smart-ambulance-backend-u1ic.onrender.com";
 
 // Which signal this ESP32 controls
 // Must match a key in SIGNALS dict in app.py
@@ -228,8 +225,8 @@ void connectWiFi() {
     S.failCount    = 0;
     Serial.printf("[WIFI] Connected — IP: %s | Signal: %d dBm\n",
                   WiFi.localIP().toString().c_str(), WiFi.RSSI());
-    Serial.printf("[WIFI] PC server: https://%s:%d/signal?id=%s\n",
-                  SERVER_HOST, SIGNAL_ID);
+    Serial.printf("[WIFI] Server: %s/signal?id=%s\n",
+                  SERVER_URL, SIGNAL_ID);
   } else {
     strncpy(S.serverStr, "WIFI FAIL", sizeof(S.serverStr));
     S.serverOnline = false;
@@ -240,7 +237,7 @@ void connectWiFi() {
 
 // ─────────────────────────────────────────────
 //  SERVER POLLING
-//  Polls GET http://{SERVER_HOST}:5000/signal?id=S1
+//  Polls GET {SERVER_URL}/signal?id=S1
 //  Returns plain text: "GREEN" or "RED"
 // ─────────────────────────────────────────────
 void pollServer(unsigned long now) {
@@ -253,13 +250,18 @@ void pollServer(unsigned long now) {
     return;
   }
 
-char url[128];
-snprintf(url, sizeof(url), "http://%s:%d/signal?id=%s",
-         SERVER_HOST, SERVER_PORT, SIGNAL_ID);
+  char url[192];
+  snprintf(url, sizeof(url), "%s/signal?id=%s", SERVER_URL, SIGNAL_ID);
 
-HTTPClient http;
-http.begin(url);
-http.setTimeout(10000);
+  HTTPClient http;
+  WiFiClientSecure client;
+  if (strncmp(SERVER_URL, "https://", 8) == 0) {
+    client.setInsecure();
+    http.begin(client, url);
+  } else {
+    http.begin(url);
+  }
+  http.setTimeout(15000);
   int code = -1;
 
   for(int i = 0; i < 2; i++) {

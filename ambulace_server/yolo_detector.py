@@ -24,8 +24,9 @@ log = logging.getLogger(__name__)
 
 # ── Model Paths ───────────────────────────────────────────────────────────────
 
-VEHICLE_MODEL_PATH   = "yolov8n.pt"          # pretrained — auto-downloaded
-AMBULANCE_MODEL_PATH = "ambulance.pt"
+_BASE_DIR            = Path(__file__).resolve().parent
+VEHICLE_MODEL_PATH   = str(_BASE_DIR / "yolov8n.pt")      # pretrained — auto-downloaded
+AMBULANCE_MODEL_PATH = str(_BASE_DIR / "ambulance.pt")
 
 # ── YOLO Classes we care about in vehicle model ───────────────────────────────
 # COCO class IDs: car=2, motorcycle=3, bus=5, truck=7

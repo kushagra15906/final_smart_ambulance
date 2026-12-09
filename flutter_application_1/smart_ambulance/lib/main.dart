@@ -41,7 +41,7 @@ class AC {
 
 // ── CONFIG ──────────────────────────────────────────────────────────────────
 
-const String kServerBase  = 'https://172.22.80.244';
+const String kServerBase  = 'https://smart-ambulance-backend-u1ic.onrender.com';
 const String kAmbulanceId = 'AMB001';
 
 // ── App ─────────────────────────────────────────────────────────────────────
