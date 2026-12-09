@@ -585,6 +585,11 @@ def view_db():
 @app.route("/dashboard")
 def dashboard():
     return send_from_directory(os.path.dirname(os.path.abspath(__file__)), "dashboard.html")
+
+
+@app.route("/camera-test")
+def camera_test():
+    return send_from_directory(os.path.dirname(os.path.abspath(__file__)), "camera_test.html")
 # ── GET /stream — MJPEG stream ────────────────────────────────────────────────
 @app.route("/stream")
 def mjpeg_stream():
@@ -965,6 +970,7 @@ def index():
         "endpoints": {
             "GET  /health"         : "Lightweight keep-alive health check",
             "GET  /dashboard"      : "Live web dashboard",
+            "GET  /camera-test"    : "Browser laptop webcam → YOLO test page",
             "POST /stream-frame"   : "ESP32-CAM raw frame → YOLO + stream + signal control",
             "POST /detect"         : "ESP32-CAM raw frame → brightness detection (legacy)",
             "GET  /stream"         : "MJPEG live camera stream for browser",

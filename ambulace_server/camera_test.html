@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Laptop Camera Test — Smart Ambulance</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: monospace; }
+    body { background: #070b14; color: #ebf0ff; padding: 20px; }
+    h1 { color: #ff3b3b; letter-spacing: 2px; font-size: 20px; margin-bottom: 8px; }
+    p.sub { color: #6b82a8; font-size: 12px; margin-bottom: 18px; }
+    .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+    .btn {
+      background: #00e67622; border: 1px solid #00e67666; color: #00e676;
+      padding: 10px 18px; border-radius: 8px; cursor: pointer;
+      font-family: monospace; font-size: 13px; font-weight: bold;
+    }
+    .btn:hover { background: #00e67638; }
+    .btn-stop {
+      background: #ff3b3b22; border-color: #ff3b3b66; color: #ff3b3b;
+    }
+    .btn-stop:hover { background: #ff3b3b38; }
+    select {
+      background: #0f1724; color: #ebf0ff; border: 1px solid #1e2d45;
+      padding: 9px 12px; border-radius: 8px; font-family: monospace;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .card {
+      background: #0f1724; border: 1px solid #1e2d45; border-radius: 12px; padding: 14px;
+    }
+    .label { color: #6b82a8; font-size: 11px; letter-spacing: 1px; margin-bottom: 8px; }
+    video, img { width: 100%; border-radius: 8px; background: #070b14; display: block; }
+    .status-bar {
+      display: flex; gap: 20px; flex-wrap: wrap;
+      background: #0f1724; border: 1px solid #1e2d45; border-radius: 12px; padding: 14px;
+    }
+    .stat-val { font-size: 18px; font-weight: bold; margin-top: 4px; }
+    .green { color: #00e676; }
+    .red { color: #ff3b3b; }
+    .cyan { color: #00d4ff; }
+    a { color: #00d4ff; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <h1>LAPTOP CAMERA → RENDER YOLO TEST</h1>
+  <p class="sub">
+    Streams your laptop webcam to <code>POST /stream-frame</code> so Render's YOLO checks for an ambulance and updates <code>GET /signal</code> for Wokwi &amp; ESP32.
+    &nbsp;|&nbsp; <a href="/dashboard">Back to Dashboard</a>
+  </p>
+
+  <div class="controls">
+    <label for="sigSelect" style="color:#6b82a8;">Signal:</label>
+    <select id="sigSelect">
+      <option value="S1" selected>S1</option>
+      <option value="S2">S2</option>
+      <option value="S3">S3</option>
+      <option value="S4">S4</option>
+      <option value="S5">S5</option>
+      <option value="S6">S6</option>
+    </select>
+    <button class="btn" id="startBtn" onclick="startCam()">START LAPTOP CAMERA</button>
+    <button class="btn btn-stop" id="stopBtn" onclick="stopCam()" disabled>STOP</button>
+    <span id="msg" style="color:#6b82a8;font-size:12px;">Idle — click Start and show an ambulance photo/video to your webcam.</span>
+  </div>
+
+  <div class="status-bar" style="margin-bottom:16px;">
+    <div>
+      <div class="label">ESP32 / WOKWI SIGNAL</div>
+      <div class="stat-val red" id="sigOut">RED</div>
+    </div>
+    <div>
+      <div class="label">YOLO DETECTED</div>
+      <div class="stat-val" id="detOut">false</div>
+    </div>
+    <div>
+      <div class="label">CONFIDENCE</div>
+      <div class="stat-val cyan" id="confOut">0.00</div>
+    </div>
+    <div>
+      <div class="label">FRAMES SENT</div>
+      <div class="stat-val" id="frameOut">0</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">LAPTOP WEBCAM (LOCAL PREVIEW)</div>
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="canvas" width="160" height="120" style="display:none;"></canvas>
+    </div>
+    <div class="card">
+      <div class="label">SERVER YOLO ANNOTATED STREAM (GET /stream)</div>
+      <img id="streamImg" alt="Waiting for frames..." />
+    </div>
+  </div>
+
+  <script>
+    const BASE = window.location.protocol === "file:" ? "https://final-smart-ambulance.onrender.com" : window.location.origin;
+    let stream = null;
+    let timer = null;
+    let frameNo = 0;
+    let busy = false;
+
+    async function startCam() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 }, audio: false });
+        const video = document.getElementById("video");
+        video.srcObject = stream;
+        document.getElementById("startBtn").disabled = true;
+        document.getElementById("stopBtn").disabled = false;
+        document.getElementById("streamImg").src = `${BASE}/stream?t=${Date.now()}`;
+        document.getElementById("msg").textContent = "Streaming to server every 600ms (YOLO runs every 5th frame; first load takes ~20s)...";
+        timer = setInterval(sendFrame, 600);
+      } catch (e) {
+        document.getElementById("msg").textContent = "Camera error: " + e.message;
+      }
+    }
+
+    function stopCam() {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      document.getElementById("startBtn").disabled = false;
+      document.getElementById("stopBtn").disabled = true;
+      document.getElementById("msg").textContent = "Stopped.";
+    }
+
+    async function sendFrame() {
+      if (busy || !stream) return;
+      const video = document.getElementById("video");
+      if (video.readyState < 2) return;
+
+      busy = true;
+      try {
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(video, 0, 0, 160, 120);
+        const rgba = ctx.getImageData(0, 0, 160, 120).data;
+        const gray = new Uint8Array(160 * 120);
+        for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+          gray[j] = (rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114) | 0;
+        }
+
+        frameNo++;
+        const sigId = document.getElementById("sigSelect").value;
+        const resp = await fetch(`${BASE}/stream-frame`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Signal-ID": sigId,
+            "X-Ambulance-ID": "LAPTOP_CAM",
+            "X-Width": "160",
+            "X-Height": "120",
+            "X-Frame-No": String(frameNo),
+            "X-Stream-Mode": "1"
+          },
+          body: gray
+        });
+        const data = await resp.json();
+        document.getElementById("frameOut").textContent = frameNo;
+        document.getElementById("detOut").textContent = String(data.detected);
+        document.getElementById("detOut").className = "stat-val " + (data.detected ? "green" : "");
+        document.getElementById("confOut").textContent = Number(data.confidence || 0).toFixed(2);
+
+        const sigResp = await fetch(`${BASE}/signal?id=${encodeURIComponent(sigId)}`);
+        const sigText = (await sigResp.text()).trim();
+        const sigEl = document.getElementById("sigOut");
+        sigEl.textContent = sigText;
+        sigEl.className = "stat-val " + (sigText === "GREEN" ? "green" : "red");
+      } catch (e) {
+        document.getElementById("msg").textContent = "Send error: " + e.message;
+      } finally {
+        busy = false;
+      }
+    }
+  </script>
+</body>
+</html>
