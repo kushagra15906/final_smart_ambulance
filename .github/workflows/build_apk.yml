@@ -31,10 +31,13 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
       - name: Clean and get Flutter dependencies
         run: |
           flutter clean
-          flutter pub upgrade
+          flutter pub get
 
       - name: Build release APK
         run: flutter build apk --release
